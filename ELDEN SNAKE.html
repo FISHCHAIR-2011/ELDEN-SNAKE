@@ -1,0 +1,199 @@
+<html>
+<head>
+    <title>Elden Snake: Fishchair Edition EX</title>
+    <style>
+        body { display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; background: #050505; color: #d4af37; font-family: 'Garamond', serif; overflow: hidden; }
+        #game-box { display: flex; gap: 20px; padding: 25px; background: #0a0a0a; border: 1px solid #332b1a; position: relative; box-shadow: 0 0 20px rgba(212, 175, 55, 0.1); }
+        canvas { background: #000; border: 2px solid #222; }
+        .ui { width: 260px; display: flex; flex-direction: column; gap: 10px; }
+        .stat { background: #111; padding: 10px; border-left: 3px solid #d4af37; font-size: 14px; display: flex; justify-content: space-between; }
+        .shop-btn { background: #1a1a1a; border: 1px solid #443a24; color: #d4af37; padding: 10px; cursor: pointer; font-size: 11px; transition: 0.2s; }
+        .shop-btn:hover:not(:disabled) { border-color: #fff; background: #2a2a2a; }
+        #boss-ui { display: none; width: 100%; height: 14px; background: #200; border: 1px solid #900; position: relative; margin-bottom: 5px; }
+        #boss-hp { height: 100%; background: linear-gradient(to right, #600, #f00); width: 100%; transition: width 0.3s; }
+        #overlay { display: flex; position: absolute; inset: 0; background: rgba(0,0,0,0.95); z-index: 100; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+        .death-screen { color: #f00; font-size: 48px; letter-spacing: 12px; display: none; text-shadow: 0 0 10px #000; }
+        small { color: #888; font-size: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <h1 id="title" style="letter-spacing: 5px;">ELDEN SNAKE</h1>
+    <div id="class-menu">
+        <p style="margin-bottom: 20px;">CHOOSE YOUR ORIGIN</p>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px;">
+            <button class="shop-btn" onclick="start('Samurai')"><b>SAMURAI</b><br><small>Dexterity: Fast + Bleed</small></button>
+            <button class="shop-btn" onclick="start('Cleric')"><b>CLERIC</b><br><small>Faith: Slow + Heal</small></button>
+            <button class="shop-btn" onclick="start('Wretch')"><b>WRETCH</b><br><small>Quality: High Rune Find</small></button>
+            <button class="shop-btn" onclick="start('Hero')"><b>HERO</b><br><small>Strength: Tank + Reach</small></button>
+        </div>
+    </div>
+    <div id="death-msg" class="death-screen">YOU DIED</div>
+    <div id="credits" style="display:none; margin-top:20px;">
+        <button class="shop-btn" onclick="resetGame()">RECOVER RUNES</button>
+    </div>
+</div>
+
+<div id="game-box">
+    <div class="ui">
+        <div id="boss-ui"><div id="boss-hp"></div><div id="boss-name" style="position:absolute; top:0; width:100%; text-align:center; font-size:9px; color:#fff"></div></div>
+        <div class="stat">RUNES: <span id="runes">0</span></div>
+        <div class="stat">VIGOR: <span id="hp">1</span></div>
+        <div class="stat">WAVE: <span id="wave">1</span>/50</div>
+        <div class="stat" style="flex-direction: column; gap: 4px;">
+            <span id="weapon-display" style="font-weight: bold;">WEAPON: Base</span>
+            <small id="passive-display">Passive: None</small>
+        </div>
+        <button class="shop-btn" id="vigor-btn" onclick="buy('vigor')">Level Vigor <br><small id="v-cost">Cost: 200</small></button>
+        <button class="shop-btn" id="weapon-btn" onclick="buy('weapon')">Reinforce Armament <br><small id="w-cost">Cost: 500</small></button>
+        <div style="font-size: 9px; color: #444; margin-top: auto; text-align: center;">FISHCHAIR EDITION EX</div>
+    </div>
+    <canvas id="gameCanvas" width="500" height="500"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas"), ctx = canvas.getContext("2d");
+let snake, dx, dy, runes, hp, speed, foodX, foodY, classType;
+let wave, bossIdx, bossHP, projectiles, active, weaponLevel, prices, inputQueue;
+
+const bosses = [
+    { name: "Margit, the Fell Omen", hp: 1200, color: "#8a7d6a", pattern: "chaos", attackRate: 0.35 },
+    { name: "Godrick the Grafted", hp: 2000, color: "#c76d1a", pattern: "chaos", attackRate: 0.4 },
+    { name: "Rennala, Queen of the Full Moon", hp: 3000, color: "#6f6fd4", pattern: "holy", attackRate: 0.45 },
+    { name: "Rykard, Lord of Blasphemy", hp: 5000, color: "#4b1f1f", pattern: "chaos", attackRate: 0.5 },
+    { name: "Elden Beast", hp: 10000, color: "#fd0", pattern: "final", attackRate: 0.6 }
+];
+
+const classStats = {
+    'Samurai': { speed: 85, passive: "Bleed (Extra DMG)", weapon: "Uchigatana" },
+    'Cleric':  { speed: 130, passive: "Regen (Gain Vigor)", weapon: "Coded Sword" },
+    'Wretch':  { speed: 110, passive: "Greed (+50% Runes)", weapon: "Club" },
+    'Hero':    { speed: 120, passive: "Endure (Armor +1)", weapon: "Greataxe" }
+};
+
+function initGame(cls) {
+    classType = cls;
+    snake = [{x:250,y:250}, {x:240,y:250}, {x:230,y:250}];
+    dx = 10; dy = 0; runes = 0; hp = (cls === 'Hero' ? 3 : 1);
+    wave = 1; bossIdx = -1; projectiles = [];
+    active = true; weaponLevel = 0; inputQueue = [];
+    prices = { vigor: 200, weapon: 500 };
+    speed = classStats[cls].speed;
+
+    document.getElementById('weapon-display').innerText = "WEAPON: " + classStats[cls].weapon;
+    document.getElementById('passive-display').innerText = "Ability: " + classStats[cls].passive;
+
+    createFood(); updateUI();
+    document.getElementById('overlay').style.display='none';
+}
+
+function start(cls) { initGame(cls); loop(); }
+
+function loop() {
+    if (!active) return;
+    if (inputQueue.length > 0) { const nextDir = inputQueue.shift(); dx = nextDir.dx; dy = nextDir.dy; }
+
+    if (checkCollision()) { hp--; updateUI(); if(hp<=0) return gameOver(); snake=[{x:250,y:250},{x:240,y:250}]; projectiles=[]; }
+
+    setTimeout(()=>{
+        render();
+        bossIdx >= 0 ? handleBoss() : handleWaves();
+        move();
+        loop();
+    }, speed);
+}
+
+function render() {
+    ctx.fillStyle="#000"; ctx.fillRect(0,0,500,500);
+    ctx.fillStyle="#d4af37"; ctx.beginPath(); ctx.arc(foodX+5, foodY+5, 5, 0, Math.PI*2); ctx.fill();
+    snake.forEach((p,i)=>{ ctx.fillStyle = i===0?"#fff":(weaponLevel>0?"#d4af37":"#555"); ctx.fillRect(p.x,p.y,10,10); });
+    projectiles.forEach(p=>{ ctx.fillStyle=p.c; ctx.shadowBlur=5; ctx.shadowColor=p.c; ctx.fillRect(p.x,p.y,8,8); ctx.shadowBlur=0; });
+}
+
+function handleWaves() {
+    if (wave % 10 === 0 && bossIdx < wave/10 - 1) { startBoss(); return; }
+    if (Math.random() < (0.05 + wave*0.01)) { projectiles.push({x:Math.random()*500,y:0,vy:10,c:"#f44"}); }
+    updateProjectiles();
+}
+
+function startBoss() {
+    bossIdx = Math.floor((wave-1)/10);
+    const b = bosses[bossIdx]; bossHP = b.hp;
+    document.getElementById('boss-ui').style.display='block';
+    document.getElementById('boss-name').innerText=b.name;
+    updateBossUI();
+}
+
+function handleBoss() {
+    const b = bosses[bossIdx];
+    if (Math.random() < b.attackRate) {
+        const speedMod = 8 + bossIdx*2;
+        if (b.pattern==="chaos") projectiles.push({x:Math.random()*500,y:0,vy:speedMod,c:b.color});
+        if (b.pattern==="holy"){ projectiles.push({x:0,y:Math.random()*500,vx:speedMod,c:b.color}); projectiles.push({x:500,y:Math.random()*500,vx:-speedMod,c:b.color}); }
+        if (b.pattern==="final"){ const angle=Math.atan2(snake[0].y-250,snake[0].x-250); projectiles.push({x:250,y:250,vx:Math.cos(angle)*speedMod,vy:Math.sin(angle)*speedMod,c:b.color}); }
+    }
+    updateProjectiles();
+    if (bossHP <= 0){
+        if(bossIdx===bosses.length-1) win();
+        else{ runes+=1000+bossIdx*500; bossIdx=-1; wave++; document.getElementById('boss-ui').style.display='none'; updateUI(); }
+    }
+}
+
+function updateProjectiles(){ projectiles.forEach(p=>{p.x+=p.vx||0; p.y+=p.vy||0;}); projectiles=projectiles.filter(p=>p.x>-20&&p.x<520&&p.y>-20&&p.y<520); }
+
+function move() {
+    const h={x:snake[0].x+dx,y:snake[0].y+dy}; snake.unshift(h);
+    if(h.x===foodX&&h.y===foodY){
+        let gain=200+weaponLevel*100;
+        if(classType==='Wretch') gain*=1.5;
+        if(classType==='Cleric'&&Math.random()<0.2) hp++;
+        runes+=Math.floor(gain);
+        if(bossIdx>=0){ let dmg=100+weaponLevel*200; if(classType==='Samurai') dmg*=1.3; bossHP-=dmg; updateBossUI(); } else { wave++; }
+        updateUI(); createFood();
+    } else snake.pop();
+}
+
+function buy(t){ if(runes>=prices[t]){ runes-=prices[t]; prices[t]=Math.floor(prices[t]*1.8); if(t==='vigor') hp++; if(t==='weapon') weaponLevel++; updateUI(); } }
+
+function checkCollision(){ const h=snake[0]; const wall=h.x<0||h.x>=500||h.y<0||h.y>=500; const self=snake.slice(1).some(s=>s.x===h.x&&s.y===h.y); const hit=projectiles.some(p=>Math.abs(p.x-h.x)<12 && Math.abs(p.y-h.y)<12); return wall||self||hit; }
+
+function createFood(){ foodX=Math.floor(Math.random()*49)*10; foodY=Math.floor(Math.random()*49)*10; }
+
+function updateUI(){ document.getElementById('runes').innerText=runes; document.getElementById('hp').innerText=hp; document.getElementById('wave').innerText=(bossIdx>=0?"BOSS":wave); document.getElementById('v-cost').innerText="Cost:"+prices.vigor; document.getElementById('w-cost').innerText="Cost:"+prices.weapon; }
+
+function updateBossUI(){ const pct=(bossHP/bosses[bossIdx].hp)*100; document.getElementById('boss-hp').style.width=Math.max(0,pct)+"%"; }
+
+function gameOver(){
+    active=false;
+    document.getElementById('overlay').style.display='flex';
+    document.getElementById('death-msg').style.display='block';
+    document.getElementById('credits').style.display='block';
+    document.getElementById('class-menu').style.display='none';
+}
+
+function resetGame(){
+    document.getElementById('overlay').style.display='flex';
+    document.getElementById('death-msg').style.display='none';
+    document.getElementById('credits').style.display='none';
+    document.getElementById('class-menu').style.display='block';
+    snake=[]; dx=0; dy=0; runes=0; hp=1; wave=1; bossIdx=-1; bossHP=0;
+    projectiles=[]; active=false; weaponLevel=0; inputQueue=[];
+    ctx.clearRect(0,0,500,500);
+    document.getElementById('boss-ui').style.display='none';
+    updateUI();
+}
+
+function win(){ active=false; alert("GOD SLAIN. JOURNEY COMPLETE."); resetGame(); }
+
+window.addEventListener("keydown", e=>{
+    const key=e.key;
+    if(key==="w"&&dy!==10) inputQueue.push({dx:0,dy:-10});
+    if(key==="s"&&dy!==-10) inputQueue.push({dx:0,dy:10});
+    if(key==="a"&&dx!==10) inputQueue.push({dx:-10,dy:0});
+    if(key==="d"&&dx!==-10) inputQueue.push({dx:10,dy:0});
+    if(inputQueue.length>2) inputQueue.shift();
+});
+</script>
+</body>
+</html>
